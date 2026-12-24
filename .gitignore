@@ -20,3 +20,6 @@ src/*.so
 src/*.dll
 Rplots.pdf
 inst/doc/
+
+# testthat's copies of failing tests
+tests/testthat/_problems/
