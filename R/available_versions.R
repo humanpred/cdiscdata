@@ -9,7 +9,11 @@
 #' available_ct_versions("adam")
 available_ct_versions <- function(type = c("sdtm", "adam")) {
   type <- match.arg(type)
-  tbl <- switch(type, sdtm = .pkg_data("ct_sdtm"), adam = .pkg_data("ct_adam"))
+  .ct_versions(.pkg_data(paste0("ct_", type)))
+}
+
+# The release dates in a CT table, newest first, as strings.
+.ct_versions <- function(tbl) {
   # valid_from must never be NA — enforced at ingestion time in data-raw/
   dates <- sort(unique(tbl$valid_from), decreasing = TRUE)
   as.character(dates)

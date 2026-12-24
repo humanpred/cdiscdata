@@ -28,7 +28,8 @@ whole table, or the rows whose \code{version} column equals \code{version}
 (across every standard or instrument in it; use \code{\link{get_ig}} or
 \code{\link{get_cdash}} to pick one standard). For schemas and stylesheets,
 returns the file path for the requested Define-XML version. Use
-\code{\link{list_datasets}} to see available dataset names.
+\code{\link{list_datasets}} to see available dataset names. Each table is
+read once per R session and kept (see \code{\link{cdiscdata_clear_cache}}).
 }
 \examples{
 ct <- get_dataset("ct_sdtm")

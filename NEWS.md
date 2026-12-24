@@ -1,3 +1,12 @@
+# cdiscdata (development version)
+
+* `get_ct()` and the other accessors are faster on repeated calls. Each
+  package table is now read once per R session and kept, so after the first
+  call `get_ct("sdtm")` no longer spends about half a second reading the
+  30 MB CT table. Also, a single `get_ct()` call reads the table once instead
+  of twice. `options(cdiscdata.cache = FALSE)` turns the cache off, and the
+  new `cdiscdata_clear_cache()` frees the kept tables. Results are unchanged.
+
 # cdiscdata 0.2.0
 
 ## CRAN release preparation

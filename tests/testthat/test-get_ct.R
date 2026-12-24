@@ -32,6 +32,61 @@ test_that("get_ct aborts informatively on unknown version", {
   )
 })
 
+# The rows of `tbl`, a CT table read fresh from the package, valid at
+# `version` (NULL = newest release), computed independently of get_ct().
+ct_rows_at <- function(tbl, version) {
+  releases <- sort(unique(tbl$valid_from), decreasing = TRUE)
+  at <- if (is.null(version)) releases[[1L]] else as.Date(version)
+  tbl[tbl$valid_from <= at & (is.na(tbl$valid_to) | tbl$valid_to >= at), ]
+}
+
+test_that("get_ct gives the rows valid at every release", {
+  withr::local_options(cdiscdata.cache = TRUE)
+  cdiscdata_clear_cache()
+  for (type in c("sdtm", "adam")) {
+    tbl <- cdiscdata:::.load_pkg_data(paste0("ct_", type))
+    expect_identical(get_ct(type), ct_rows_at(tbl, NULL))
+    for (version in available_ct_versions(type)) {
+      expect_identical(get_ct(type, version = version), ct_rows_at(tbl, version))
+    }
+  }
+})
+
+# With the cache off only the source of the table differs (a fresh read, which
+# test-cache.R shows is identical to the kept one), and every call reads the
+# table again, so the newest and the oldest release stand for the rest.
+test_that("get_ct gives the same rows with the cache off", {
+  withr::local_options(cdiscdata.cache = FALSE)
+  for (type in c("sdtm", "adam")) {
+    tbl <- cdiscdata:::.load_pkg_data(paste0("ct_", type))
+    versions <- available_ct_versions(type)
+    expect_identical(get_ct(type), ct_rows_at(tbl, NULL))
+    for (version in versions[c(1L, length(versions))]) {
+      expect_identical(get_ct(type, version = version), ct_rows_at(tbl, version))
+    }
+  }
+})
+
+test_that("get_ct gives the same errors for unknown input, cache on or off", {
+  for (cache in c(TRUE, FALSE)) {
+    withr::local_options(cdiscdata.cache = cache)
+    for (type in c("sdtm", "adam")) {
+      for (bad in c("1999-01-01", "not-a-date")) {
+        err <- expect_error(get_ct(type, version = bad), class = "simpleError")
+        expect_identical(
+          conditionMessage(err),
+          paste0(
+            "Version '", bad, "' is not available. Available versions: ",
+            paste(available_ct_versions(type), collapse = ", "), "."
+          )
+        )
+      }
+    }
+    err <- expect_error(get_ct("send"), class = "simpleError")
+    expect_match(conditionMessage(err), "'arg' should be one of", fixed = TRUE)
+  }
+})
+
 test_that("get_ct produces no warning on NULL version", {
   expect_no_warning(get_ct("sdtm"))
 })

@@ -8,7 +8,8 @@
 #' (across every standard or instrument in it; use \code{\link{get_ig}} or
 #' \code{\link{get_cdash}} to pick one standard). For schemas and stylesheets,
 #' returns the file path for the requested Define-XML version. Use
-#' \code{\link{list_datasets}} to see available dataset names.
+#' \code{\link{list_datasets}} to see available dataset names. Each table is
+#' read once per R session and kept (see \code{\link{cdiscdata_clear_cache}}).
 #'
 #' @param name Dataset name from \code{\link{list_datasets}()$dataset}.
 #' @param version Version string. For CT, \code{NULL} returns the latest
@@ -29,15 +30,14 @@
 #' get_dataset("define_xml_schema", version = "2.1")
 #' get_dataset("define_xml_stylesheet", version = "2.0")
 get_dataset <- function(name, version = NULL) {
-  valid_names <- list_datasets()$dataset
-  if (!name %in% valid_names) {
+  catalogue <- list_datasets()
+  if (!name %in% catalogue$dataset) {
     stop(paste0(
       "'", name, "' is not a valid dataset name. ",
       "Run list_datasets() to see available datasets."
     ))
   }
 
-  catalogue <- .pkg_data("datasets_catalogue")
   cat_row <- catalogue[catalogue$dataset == name, ]
 
   switch(cat_row$type,
@@ -76,14 +76,16 @@ get_dataset <- function(name, version = NULL) {
 .get_ct_dataset <- function(name, version) {
   tbl <- .pkg_data(name)
   ct_type <- if (grepl("sdtm", name, fixed = TRUE)) "sdtm" else "adam"
-  version_date <- .resolve_ct_version(version, ct_type)
+  version_date <- .resolve_ct_version(version, ct_type, tbl)
   tbl[tbl$valid_from <= version_date &
         (is.na(tbl$valid_to) | tbl$valid_to >= version_date), ]
 }
 
-# Internal: resolve version = NULL to latest; abort on unknown version
-.resolve_ct_version <- function(version, ct_type) {
-  avail <- available_ct_versions(ct_type)
+# Internal: resolve version = NULL to latest; abort on unknown version. `tbl`
+# is the CT table of `ct_type`, passed by a caller that already holds it.
+.resolve_ct_version <- function(version, ct_type,
+                                tbl = .pkg_data(paste0("ct_", ct_type))) {
+  avail <- .ct_versions(tbl)
   if (is.null(version)) return(as.Date(avail[[1L]]))
   version_date <- tryCatch(as.Date(version), error = function(e) NULL)
   if (is.null(version_date) || !as.character(version_date) %in% avail) {
