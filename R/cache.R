@@ -19,10 +19,11 @@
 #'
 #' @section What callers get:
 #' Every data frame these functions return is a new object, and so are its
-#' column names and every one of its columns: none of them is part of a kept
-#' table. Changing a returned data frame, including in place (for example
-#' with the \code{set*()} functions of the data.table package), changes only
-#' the caller's data and never what later calls return.
+#' column names and every one of its columns, with their attributes: none of
+#' them is part of a kept table. Changing a returned data frame, including in
+#' place (for example with the \code{set*()} functions of the data.table
+#' package), changes only the caller's data and never what later calls
+#' return.
 #'
 #' @return The names of the tables that were dropped, invisibly (a character
 #'   vector, empty when nothing was kept).
@@ -68,14 +69,39 @@ cdiscdata_clear_cache <- function() {
 }
 
 # The `rows` of data frame `tbl` (all by default) as a data frame whose
-# object, names vector, class vector, and columns are all newly allocated, so
-# nothing written into it in place can reach `tbl`. A row subset alone is not
-# enough: `[.data.frame` allocates new columns but reuses the names vector.
+# object, names vector, class vector, columns, and column attribute values
+# are all newly allocated, so nothing written into it in place can reach
+# `tbl`. A row subset alone is not enough: `[.data.frame` allocates new
+# columns but reuses the names and class vectors, and `[.Date` gives each new
+# column the kept column's class vector.
 .unshared <- function(tbl, rows = seq_len(nrow(tbl))) {
   out <- tbl[rows, , drop = FALSE]
+  for (j in seq_along(out)) {
+    if (!is.null(attributes(out[[j]]))) {
+      out[[j]] <- .unshared_attributes(out[[j]])
+    }
+  }
   names(out) <- names(tbl)[seq_along(tbl)]
   class(out) <- class(tbl)[seq_along(class(tbl))]
   out
+}
+
+# `x` with every attribute value replaced by a newly allocated copy. Every
+# column attribute in the package's tables is a plain atomic vector (the
+# class of a Date column); an attribute value of any other kind would need a
+# deeper copy, so it is an error rather than a value left shared.
+.unshared_attributes <- function(x) {
+  for (which in names(attributes(x))) {
+    value <- attr(x, which, exact = TRUE)
+    if (!is.atomic(value) || !is.null(attributes(value))) {
+      .cdiscdata_abort(
+        paste0("Cannot copy the '", which, "' attribute of a column: it is not a plain atomic vector."),
+        "unshareable_attribute"
+      )
+    }
+    attr(x, which) <- value[seq_along(value)]
+  }
+  x
 }
 
 # Read a dataset from the installed package, regardless of whether cdiscdata
@@ -90,7 +116,6 @@ cdiscdata_clear_cache <- function() {
 # directly from the package's installation metadata, independent of
 # attach/namespace-load state, so it works identically from `library()`,
 # `cdiscdata::fn()`, and a fresh callr::r() session with `::` alone.
-#
 #
 # utils::data() only warns when a dataset is missing; any warning, or no
 # object afterwards, is a classed error here, so nothing is returned or kept.

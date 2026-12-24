@@ -172,6 +172,9 @@ test_that("a kept table cannot be replaced in the cache environment", {
   expect_identical(cdiscdata:::.pkg_data("ct_adam"), cdiscdata:::.load_pkg_data("ct_adam"))
 })
 
+# Base R has no route that writes into a shared vector in place, so this test
+# covers only copy-on-modify changes; that nothing returned shares memory with
+# a kept table is tested by address below.
 test_that("changing a returned data frame does not change what later calls return", {
   withr::local_options(cdiscdata.cache = TRUE)
   local_empty_cache()
@@ -196,25 +199,27 @@ test_that("changing a returned data frame does not change what later calls retur
 
 # Shared memory. data.table is not in Suggests, so in-place modification is not
 # tried here; instead the objects are compared by address. Base R's
-# tracemem() reports an object's address; it needs R built with memory
-# profiling, as CRAN's and the R project's builds are.
+# tracemem() reports an object's address. It needs R configured with
+# --enable-memory-profiling, which is off by default; R-admin records that
+# CRAN's macOS binary is built with it, and the Windows build reports
+# capabilities("profmem") as TRUE (checked on R 4.6.1). Where it is missing,
+# the address tests skip and nothing else tests in-place sharing.
 object_address <- function(x) {
   address <- tracemem(x)
   untracemem(x)
   address
 }
 
-# The addresses of `x`, its names and class vectors, and, for a list or data
-# frame, of the same for every element, recursively: everything an in-place
-# modifier (data.table::set(), setnames(), setattr(), setDT(), setorder())
-# writes into.
+# The addresses of `x`, of every attribute value of `x`, and, for a list or
+# data frame, of the same for every element, recursively: everything an
+# in-place modifier (data.table::set(), setnames(), setattr(), setDT(),
+# setorder()) can be pointed at. Row names are left out: R expands compact
+# row names into a new vector on every access, so their address cannot be
+# compared.
 object_parts <- function(x) {
   parts <- object_address(x)
-  for (which in c("names", "class")) {
-    value <- attr(x, which, exact = TRUE)
-    if (!is.null(value)) {
-      parts <- c(parts, object_address(value))
-    }
+  for (which in setdiff(names(attributes(x)), "row.names")) {
+    parts <- c(parts, object_parts(attr(x, which, exact = TRUE)))
   }
   if (is.list(x)) {
     parts <- c(parts, unlist(lapply(x, object_parts), use.names = FALSE))
@@ -222,16 +227,10 @@ object_parts <- function(x) {
   parts
 }
 
-# The kept tables' objects, names vectors, class vectors, and columns.
+# The same parts of every kept table.
 kept_parts <- function() {
   kept <- mget(cache_contents(), envir = cdiscdata:::.cdiscdata_cache)
-  parts <- character(0L)
-  for (tbl in kept) {
-    parts <- c(parts, object_address(tbl), object_address(attr(tbl, "names")),
-               object_address(attr(tbl, "class")),
-               vapply(tbl, object_address, ""))
-  }
-  parts
+  unlist(lapply(kept, object_parts), use.names = FALSE)
 }
 
 # Calls of every export, with every standard, table, and dataset where the
@@ -269,7 +268,7 @@ test_that("the shared-memory check covers every export", {
 })
 
 test_that("nothing any export returns is part of a kept table", {
-  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling")
+  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling; in-place sharing is untested here")
   withr::local_options(cdiscdata.cache = TRUE)
   local_empty_cache()
   calls <- unlist(export_calls(), recursive = FALSE)
@@ -289,15 +288,44 @@ test_that("nothing any export returns is part of a kept table", {
 })
 
 test_that("the shared-memory check finds a kept table that is returned as is", {
-  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling")
+  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling; in-place sharing is untested here")
   withr::local_options(cdiscdata.cache = TRUE)
   local_empty_cache()
-  kept <- cdiscdata:::.pkg_data("ig_adam", copy = FALSE)
-  subset <- kept[1:3, ]
-  expect_length(intersect(object_parts(kept), kept_parts()), 3L + ncol(kept))
-  # A row subset has new columns but the kept names and class vectors.
-  expect_identical(intersect(object_parts(subset), kept_parts()),
-                   c(object_address(attr(kept, "names")), object_address(attr(kept, "class"))))
+  # ct_adam has Date columns, whose class attribute a subset carries over.
+  kept <- cdiscdata:::.pkg_data("ct_adam", copy = FALSE)
+  date_classes <- c(object_address(attr(kept$valid_from, "class")),
+                    object_address(attr(kept$valid_to, "class")))
+  expect_setequal(intersect(object_parts(kept), kept_parts()), object_parts(kept))
+  expect_length(object_parts(kept), 3L + ncol(kept) + length(date_classes))
+  # A row subset has new columns but the kept names and class vectors, and
+  # each Date column keeps the kept column's class vector.
+  expect_setequal(
+    intersect(object_parts(kept[1:3, ]), kept_parts()),
+    c(object_address(attr(kept, "names")), object_address(attr(kept, "class")), date_classes)
+  )
   expect_identical(intersect(object_parts(cdiscdata:::.unshared(kept)), kept_parts()),
+                   character(0L))
+})
+
+test_that("a column's attribute values are copied, and one that cannot be is an error", {
+  day <- structure(as.Date(c("2024-01-01", "2024-06-30")), unit = "day")
+  expect_identical(cdiscdata:::.unshared_attributes(day), day)
+  expect_identical(cdiscdata:::.unshared_attributes(1:2), 1:2)
+
+  listed <- structure(1:2, unit = list("count"))
+  expect_error(cdiscdata:::.unshared_attributes(listed),
+               class = "cdiscdata_error_unshareable_attribute")
+  named <- structure(1:2, unit = c(unit = "count"))
+  expect_error(cdiscdata:::.unshared_attributes(named),
+               class = "cdiscdata_error_unshareable_attribute")
+})
+
+test_that("a column's attribute values are newly allocated", {
+  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling; in-place sharing is untested here")
+  day <- structure(as.Date(c("2024-01-01", "2024-06-30")), unit = "day")
+  copied <- cdiscdata:::.unshared_attributes(day)
+  expect_identical(intersect(object_parts(copied)[-1L], object_parts(day)), character(0L))
+  tbl <- data.frame(day = as.Date(c("2024-01-01", "2024-06-30")), n = 1:2)
+  expect_identical(intersect(object_parts(cdiscdata:::.unshared(tbl, 2L)), object_parts(tbl)),
                    character(0L))
 })

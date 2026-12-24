@@ -33,10 +33,11 @@ default) or the cache is cleared. Any value of the option other than
 \section{What callers get}{
 
 Every data frame these functions return is a new object, and so are its
-column names and every one of its columns: none of them is part of a kept
-table. Changing a returned data frame, including in place (for example
-with the \code{set*()} functions of the data.table package), changes only
-the caller's data and never what later calls return.
+column names and every one of its columns, with their attributes: none of
+them is part of a kept table. Changing a returned data frame, including in
+place (for example with the \code{set*()} functions of the data.table
+package), changes only the caller's data and never what later calls
+return.
 }
 
 \examples{
