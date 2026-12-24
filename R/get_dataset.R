@@ -74,17 +74,20 @@ get_dataset <- function(name, version = NULL) {
 
 # Internal: filter CT table to a specific version date
 .get_ct_dataset <- function(name, version) {
-  tbl <- .pkg_data(name)
+  # The kept table itself, not a copy: only an .unshared() subset of it is
+  # returned, which spares copying the whole 30 MB SDTM table on every call.
+  tbl <- .pkg_data(name, copy = FALSE)
   ct_type <- if (grepl("sdtm", name, fixed = TRUE)) "sdtm" else "adam"
   version_date <- .resolve_ct_version(version, ct_type, tbl)
-  tbl[tbl$valid_from <= version_date &
-        (is.na(tbl$valid_to) | tbl$valid_to >= version_date), ]
+  .unshared(tbl, tbl$valid_from <= version_date &
+                   (is.na(tbl$valid_to) | tbl$valid_to >= version_date))
 }
 
 # Internal: resolve version = NULL to latest; abort on unknown version. `tbl`
-# is the CT table of `ct_type`, passed by a caller that already holds it.
+# is the CT table of `ct_type`, passed by a caller that already holds it; it
+# is only read.
 .resolve_ct_version <- function(version, ct_type,
-                                tbl = .pkg_data(paste0("ct_", ct_type))) {
+                                tbl = .pkg_data(paste0("ct_", ct_type), copy = FALSE)) {
   avail <- .ct_versions(tbl)
   if (is.null(version)) return(as.Date(avail[[1L]]))
   version_date <- tryCatch(as.Date(version), error = function(e) NULL)

@@ -35,18 +35,24 @@ test_that("get_ct aborts informatively on unknown version", {
 # The rows of `tbl`, a CT table read fresh from the package, valid at
 # `version` (NULL = newest release), computed independently of get_ct().
 ct_rows_at <- function(tbl, version) {
-  releases <- sort(unique(tbl$valid_from), decreasing = TRUE)
-  at <- if (is.null(version)) releases[[1L]] else as.Date(version)
+  at <- if (is.null(version)) max(tbl$valid_from) else as.Date(version)
   tbl[tbl$valid_from <= at & (is.na(tbl$valid_to) | tbl$valid_to >= at), ]
 }
 
-test_that("get_ct gives the rows valid at every release", {
+# Every release date in the table, newest first, as strings.
+ct_releases <- function(tbl) {
+  as.character(sort(unique(tbl$valid_from), decreasing = TRUE))
+}
+
+test_that("get_ct gives the rows valid at every release in the table", {
   withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
+  local_empty_cache()
   for (type in c("sdtm", "adam")) {
     tbl <- cdiscdata:::.load_pkg_data(paste0("ct_", type))
+    releases <- ct_releases(tbl)
+    expect_identical(available_ct_versions(type), releases)
     expect_identical(get_ct(type), ct_rows_at(tbl, NULL))
-    for (version in available_ct_versions(type)) {
+    for (version in releases) {
       expect_identical(get_ct(type, version = version), ct_rows_at(tbl, version))
     }
   }
@@ -59,7 +65,7 @@ test_that("get_ct gives the same rows with the cache off", {
   withr::local_options(cdiscdata.cache = FALSE)
   for (type in c("sdtm", "adam")) {
     tbl <- cdiscdata:::.load_pkg_data(paste0("ct_", type))
-    versions <- available_ct_versions(type)
+    versions <- ct_releases(tbl)
     expect_identical(get_ct(type), ct_rows_at(tbl, NULL))
     for (version in versions[c(1L, length(versions))]) {
       expect_identical(get_ct(type, version = version), ct_rows_at(tbl, version))

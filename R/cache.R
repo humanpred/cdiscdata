@@ -17,8 +17,12 @@
 #' \code{TRUE}, \code{FALSE}, or unset is an error of class
 #' \code{cdiscdata_error_invalid_cache_option}.
 #'
-#' A kept table cannot be changed through the data frames these functions
-#' return: changing a returned data frame changes only the caller's copy.
+#' @section What callers get:
+#' Every data frame these functions return is a new object, and so are its
+#' column names and every one of its columns: none of them is part of a kept
+#' table. Changing a returned data frame, including in place (for example
+#' with the \code{set*()} functions of the data.table package), changes only
+#' the caller's data and never what later calls return.
 #'
 #' @return The names of the tables that were dropped, invisibly (a character
 #'   vector, empty when nothing was kept).
@@ -43,15 +47,35 @@ cdiscdata_clear_cache <- function() {
 
 # Retrieve one of the package's own lazy-loaded datasets (ct_sdtm, ct_adam,
 # datasets_catalogue, ...), from the session cache when it is enabled.
-.pkg_data <- function(name) {
+#
+# By default the caller gets an unshared copy (see .unshared()), which it may
+# return to the user or let them change. `copy = FALSE` hands over the kept
+# table itself, for a caller that only reads it, or returns only an
+# .unshared() subset of it: lockBinding() protects the cache binding, not the
+# contents of the object, and in-place modifiers such as
+# data.table::setnames() write into whatever object they are given.
+.pkg_data <- function(name, copy = TRUE) {
   if (!.cache_enabled()) {
+    # A fresh read is not shared with anything.
     return(.load_pkg_data(name))
   }
   if (!exists(name, envir = .cdiscdata_cache, inherits = FALSE)) {
     assign(name, .load_pkg_data(name), envir = .cdiscdata_cache)
     lockBinding(name, .cdiscdata_cache)
   }
-  get(name, envir = .cdiscdata_cache, inherits = FALSE)
+  tbl <- get(name, envir = .cdiscdata_cache, inherits = FALSE)
+  if (copy) .unshared(tbl) else tbl
+}
+
+# The `rows` of data frame `tbl` (all by default) as a data frame whose
+# object, names vector, class vector, and columns are all newly allocated, so
+# nothing written into it in place can reach `tbl`. A row subset alone is not
+# enough: `[.data.frame` allocates new columns but reuses the names vector.
+.unshared <- function(tbl, rows = seq_len(nrow(tbl))) {
+  out <- tbl[rows, , drop = FALSE]
+  names(out) <- names(tbl)[seq_along(tbl)]
+  class(out) <- class(tbl)[seq_along(class(tbl))]
+  out
 }
 
 # Read a dataset from the installed package, regardless of whether cdiscdata
@@ -67,10 +91,23 @@ cdiscdata_clear_cache <- function() {
 # attach/namespace-load state, so it works identically from `library()`,
 # `cdiscdata::fn()`, and a fresh callr::r() session with `::` alone.
 #
+#
+# utils::data() only warns when a dataset is missing; any warning, or no
+# object afterwards, is a classed error here, so nothing is returned or kept.
 # This is the only place a table is read, so tests mock it to count reads.
 .load_pkg_data <- function(name) {
   e <- new.env(parent = emptyenv())
-  utils::data(list = name, package = "cdiscdata", envir = e)
+  read <- tryCatch(
+    utils::data(list = name, package = "cdiscdata", envir = e),
+    warning = identity
+  )
+  if (inherits(read, "warning") || !exists(name, envir = e, inherits = FALSE)) {
+    reason <- if (inherits(read, "warning")) conditionMessage(read) else "no such object"
+    .cdiscdata_abort(
+      paste0("Table '", name, "' could not be read from cdiscdata: ", reason, "."),
+      "data_unavailable"
+    )
+  }
   e[[name]]
 }
 

@@ -5,7 +5,10 @@
   call `get_ct("sdtm")` no longer spends about half a second reading the
   30 MB CT table. Also, a single `get_ct()` call reads the table once instead
   of twice. `options(cdiscdata.cache = FALSE)` turns the cache off, and the
-  new `cdiscdata_clear_cache()` frees the kept tables. Results are unchanged.
+  new `cdiscdata_clear_cache()` frees the kept tables. Results are unchanged,
+  and every returned data frame is a copy that shares no memory with a kept
+  table, so changing it in place (for example with data.table's `set*()`
+  functions) cannot affect later calls.
 
 # cdiscdata 0.2.0
 

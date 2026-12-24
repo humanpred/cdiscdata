@@ -28,9 +28,15 @@ kept, but are not used, until the option is set back to \code{TRUE} (the
 default) or the cache is cleared. Any value of the option other than
 \code{TRUE}, \code{FALSE}, or unset is an error of class
 \code{cdiscdata_error_invalid_cache_option}.
+}
 
-A kept table cannot be changed through the data frames these functions
-return: changing a returned data frame changes only the caller's copy.
+\section{What callers get}{
+
+Every data frame these functions return is a new object, and so are its
+column names and every one of its columns: none of them is part of a kept
+table. Changing a returned data frame, including in place (for example
+with the \code{set*()} functions of the data.table package), changes only
+the caller's data and never what later calls return.
 }
 
 \examples{

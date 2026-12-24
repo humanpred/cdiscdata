@@ -1,26 +1,45 @@
 # The session cache of package tables (R/cache.R): every table is read from the
 # installed package at most once per session while the cache is on, never kept
-# while it is off, and a kept table cannot be changed through what is returned.
+# while it is off, a failed read keeps nothing, and nothing returned to a
+# caller is part of a kept table.
 
-# Replace .load_pkg_data() for the calling test with a wrapper that counts the
-# reads of each table in `counter$reads` (a named integer vector).
+# Counting reads: counting_load_pkg_data() stands in for .load_pkg_data() and
+# tallies the reads of each table in read_counter$reads (a named integer
+# vector, in the order the tables were first read).
+read_counter <- new.env(parent = emptyenv())
+real_load_pkg_data <- cdiscdata:::.load_pkg_data
+
+counting_load_pkg_data <- function(name) {
+  read_counter$reads[name] <- sum(read_counter$reads[name], na.rm = TRUE) + 1L
+  real_load_pkg_data(name)
+}
+
+reset_reads <- function() {
+  read_counter$reads <- integer(0L)
+  invisible(read_counter)
+}
+
 local_count_reads <- function(env = parent.frame()) {
-  counter <- new.env(parent = emptyenv())
-  counter$reads <- integer(0L)
-  real_load <- cdiscdata:::.load_pkg_data
+  reset_reads()
   testthat::local_mocked_bindings(
-    .load_pkg_data = function(name) {
-      counter$reads[name] <- sum(counter$reads[name], na.rm = TRUE) + 1L
-      real_load(name)
-    },
+    .load_pkg_data = counting_load_pkg_data,
     .package = "cdiscdata",
     .env = env
   )
-  counter
+  invisible(read_counter)
+}
+
+failing_load_pkg_data <- function(name) {
+  stop("simulated read failure")
 }
 
 cache_contents <- function() {
   sort(ls(cdiscdata:::.cdiscdata_cache, all.names = TRUE))
+}
+
+# Every table the package ships, from the installed data index.
+package_tables <- function() {
+  sort(utils::data(package = "cdiscdata")$results[, "Item"])
 }
 
 test_that("with the cache off, get_ct() reads each table it needs exactly once", {
@@ -30,8 +49,9 @@ test_that("with the cache off, get_ct() reads each table it needs exactly once",
     list(type = "sdtm", version = available_ct_versions("sdtm")[[2L]], table = "ct_sdtm"),
     list(type = "adam", version = NULL, table = "ct_adam")
   )
+  counter <- local_count_reads()
   for (call in calls) {
-    counter <- local_count_reads()
+    reset_reads()
     get_ct(call$type, version = call$version)
     expected <- stats::setNames(c(1L, 1L), c("datasets_catalogue", call$table))
     expect_identical(counter$reads, expected)
@@ -40,7 +60,7 @@ test_that("with the cache off, get_ct() reads each table it needs exactly once",
 
 test_that("with the cache on, a table is read on first use and not again", {
   withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
+  local_empty_cache()
   counter <- local_count_reads()
 
   first <- get_ct("sdtm")
@@ -54,18 +74,24 @@ test_that("with the cache on, a table is read on first use and not again", {
   expect_identical(second, first)
 })
 
-test_that("the cache holds the same object a fresh read gives", {
+test_that("every table, kept or copied from the cache, equals a fresh read", {
   withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
-  for (name in c("ct_adam", "datasets_catalogue", "ig_adam")) {
-    expect_identical(cdiscdata:::.pkg_data(name), cdiscdata:::.load_pkg_data(name))
-    expect_identical(cdiscdata:::.pkg_data(name), cdiscdata:::.load_pkg_data(name))
+  local_empty_cache()
+  tables <- package_tables()
+  expect_length(tables, 10L)
+  for (name in tables) {
+    fresh <- cdiscdata:::.load_pkg_data(name)
+    expect_s3_class(fresh, "data.frame")
+    expect_identical(cdiscdata:::.pkg_data(name), fresh)
+    expect_identical(cdiscdata:::.pkg_data(name, copy = FALSE), fresh)
+    expect_identical(cdiscdata:::.unshared(fresh), fresh)
   }
+  expect_identical(cache_contents(), tables)
 })
 
 test_that("cdiscdata_clear_cache() drops every kept table and returns their names", {
   withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
+  local_empty_cache()
   expect_identical(cdiscdata_clear_cache(), character(0L))
   expect_invisible(cdiscdata_clear_cache())
 
@@ -81,7 +107,7 @@ test_that("cdiscdata_clear_cache() drops every kept table and returns their name
 
 test_that("with the cache off, nothing is kept and kept tables are not used", {
   withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
+  local_empty_cache()
   get_ct("adam")
   expect_identical(cache_contents(), c("ct_adam", "datasets_catalogue"))
 
@@ -105,19 +131,54 @@ test_that("an invalid cdiscdata.cache option is a classed error", {
 
 test_that("an unset cdiscdata.cache option means the cache is on", {
   withr::local_options(cdiscdata.cache = NULL)
-  cdiscdata_clear_cache()
+  local_empty_cache()
   get_ct("adam")
   expect_identical(cache_contents(), c("ct_adam", "datasets_catalogue"))
 })
 
-test_that("changing a returned data frame does not change the kept table", {
-  withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
+test_that("a table that is not in the package is a classed error and is not kept", {
+  local_empty_cache()
+  for (cache in c(TRUE, FALSE)) {
+    withr::with_options(list(cdiscdata.cache = cache), {
+      expect_no_warning(
+        expect_error(cdiscdata:::.pkg_data("nope"), class = "cdiscdata_error_data_unavailable")
+      )
+    })
+    expect_false("nope" %in% cache_contents())
+  }
+  expect_error(cdiscdata:::.load_pkg_data("nope"), "^Table 'nope' could not be read from cdiscdata: ")
+})
 
-  # list_datasets() and get_dataset() on a whole IG table return the kept
-  # object itself, not a subset of it.
+test_that("a read that fails keeps nothing", {
+  withr::local_options(cdiscdata.cache = TRUE)
+  local_empty_cache()
+  testthat::local_mocked_bindings(
+    .load_pkg_data = failing_load_pkg_data,
+    .package = "cdiscdata"
+  )
+  expect_error(get_ct("adam"), "simulated read failure")
+  expect_error(cdiscdata:::.pkg_data("ct_adam"), "simulated read failure")
+  expect_identical(cache_contents(), character(0L))
+})
+
+test_that("a kept table cannot be replaced in the cache environment", {
+  withr::local_options(cdiscdata.cache = TRUE)
+  local_empty_cache()
+  get_ct("adam")
+  expect_error(
+    assign("ct_adam", data.frame(), envir = cdiscdata:::.cdiscdata_cache),
+    "locked binding"
+  )
+  expect_identical(cdiscdata:::.pkg_data("ct_adam"), cdiscdata:::.load_pkg_data("ct_adam"))
+})
+
+test_that("changing a returned data frame does not change what later calls return", {
+  withr::local_options(cdiscdata.cache = TRUE)
+  local_empty_cache()
+
   catalogue <- list_datasets()
   catalogue$dataset[1L] <- "changed"
+  names(catalogue)[1L] <- "changed"
   catalogue$extra <- 1L
   expect_identical(list_datasets(), cdiscdata:::.load_pkg_data("datasets_catalogue"))
 
@@ -128,17 +189,115 @@ test_that("changing a returned data frame does not change the kept table", {
 
   ct <- get_ct("adam")
   ct$term[] <- "changed"
-  expect_identical(get_ct("adam"), get_ct("adam"))
+  names(ct)[1L] <- "changed"
   expect_false("changed" %in% get_ct("adam")$term)
+  expect_identical(names(get_ct("adam")), names(cdiscdata:::.load_pkg_data("ct_adam")))
 })
 
-test_that("a kept table cannot be replaced in the cache environment", {
-  withr::local_options(cdiscdata.cache = TRUE)
-  cdiscdata_clear_cache()
-  get_ct("adam")
-  expect_error(
-    assign("ct_adam", data.frame(), envir = cdiscdata:::.cdiscdata_cache),
-    "locked binding"
+# Shared memory. data.table is not in Suggests, so in-place modification is not
+# tried here; instead the objects are compared by address. Base R's
+# tracemem() reports an object's address; it needs R built with memory
+# profiling, as CRAN's and the R project's builds are.
+object_address <- function(x) {
+  address <- tracemem(x)
+  untracemem(x)
+  address
+}
+
+# The addresses of `x`, its names and class vectors, and, for a list or data
+# frame, of the same for every element, recursively: everything an in-place
+# modifier (data.table::set(), setnames(), setattr(), setDT(), setorder())
+# writes into.
+object_parts <- function(x) {
+  parts <- object_address(x)
+  for (which in c("names", "class")) {
+    value <- attr(x, which, exact = TRUE)
+    if (!is.null(value)) {
+      parts <- c(parts, object_address(value))
+    }
+  }
+  if (is.list(x)) {
+    parts <- c(parts, unlist(lapply(x, object_parts), use.names = FALSE))
+  }
+  parts
+}
+
+# The kept tables' objects, names vectors, class vectors, and columns.
+kept_parts <- function() {
+  kept <- mget(cache_contents(), envir = cdiscdata:::.cdiscdata_cache)
+  parts <- character(0L)
+  for (tbl in kept) {
+    parts <- c(parts, object_address(tbl), object_address(attr(tbl, "names")),
+               object_address(attr(tbl, "class")),
+               vapply(tbl, object_address, ""))
+  }
+  parts
+}
+
+# Calls of every export, with every standard, table, and dataset where the
+# argument names one.
+export_calls <- function() {
+  oldest_adam <- utils::tail(available_ct_versions("adam"), 1L)
+  list(
+    available_ct_versions = alist(available_ct_versions("sdtm"), available_ct_versions("adam")),
+    build_domain_spec = alist(
+      build_domain_spec("PP"), build_domain_spec("SUPPPP"), build_domain_spec("ADPP"),
+      build_domain_spec("ADPP", adsl = FALSE), build_domain_spec("ADPP", sdtm_domain = "PP"),
+      build_domain_spec("ADPP", extension = "NCA")
+    ),
+    # Clearing the cache returns only names it made, and would empty the cache
+    # these checks compare against.
+    cdiscdata_clear_cache = list(),
+    cdiscdata_versions = alist(cdiscdata_versions()),
+    get_cdash = c(Map(call, "get_cdash", c("CDASHIG", "CDASH")),
+                  alist(get_cdash("CDASHIG", domain = "LB"))),
+    get_ct = c(alist(get_ct("sdtm"), get_ct("adam")),
+               list(call("get_ct", "adam", version = oldest_adam))),
+    get_dataset = c(Map(call, "get_dataset", list_datasets()$dataset),
+                    alist(get_dataset("ig_adam", version = "1.3"),
+                          get_dataset("ct_sdtm", version = "2024-09-27"))),
+    get_ig = c(Map(call, "get_ig", cdiscdata:::.ig_standards$standard),
+               alist(get_ig("SDTMIG", domain = "PP"), get_ig("ADaMIG", domain = "BDS"))),
+    list_datasets = alist(list_datasets()),
+    schema_path = alist(schema_path("2.1")),
+    stylesheet_path = alist(stylesheet_path("2.1"))
   )
-  expect_identical(cdiscdata:::.pkg_data("ct_adam"), cdiscdata:::.load_pkg_data("ct_adam"))
+}
+
+test_that("the shared-memory check covers every export", {
+  expect_setequal(names(export_calls()), getNamespaceExports("cdiscdata"))
+})
+
+test_that("nothing any export returns is part of a kept table", {
+  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling")
+  withr::local_options(cdiscdata.cache = TRUE)
+  local_empty_cache()
+  calls <- unlist(export_calls(), recursive = FALSE)
+  results <- lapply(calls, eval, envir = asNamespace("cdiscdata"))
+  kept <- kept_parts()
+  # ig_sources is documentation of where the IG tables came from; no
+  # function reads it.
+  expect_identical(cache_contents(), setdiff(package_tables(), "ig_sources"))
+  for (i in seq_along(results)) {
+    shared <- intersect(object_parts(results[[i]]), kept)
+    expect(
+      length(shared) == 0L,
+      paste0(paste(deparse(calls[[i]]), collapse = " "), " returns ", length(shared),
+             " part(s) of a kept table")
+    )
+  }
+})
+
+test_that("the shared-memory check finds a kept table that is returned as is", {
+  skip_if_not(capabilities("profmem"), "tracemem() needs R built with memory profiling")
+  withr::local_options(cdiscdata.cache = TRUE)
+  local_empty_cache()
+  kept <- cdiscdata:::.pkg_data("ig_adam", copy = FALSE)
+  subset <- kept[1:3, ]
+  expect_length(intersect(object_parts(kept), kept_parts()), 3L + ncol(kept))
+  # A row subset has new columns but the kept names and class vectors.
+  expect_identical(intersect(object_parts(subset), kept_parts()),
+                   c(object_address(attr(kept, "names")), object_address(attr(kept, "class"))))
+  expect_identical(intersect(object_parts(cdiscdata:::.unshared(kept)), kept_parts()),
+                   character(0L))
 })
