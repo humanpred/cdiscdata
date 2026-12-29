@@ -11,7 +11,9 @@ instrument in it; use
 to pick one standard). For schemas and stylesheets, returns the file
 path for the requested Define-XML version. Use
 [`list_datasets`](https://humanpred.github.io/cdiscdata/reference/list_datasets.md)
-to see available dataset names.
+to see available dataset names. Each table is read once per R session
+and kept (see
+[`cdiscdata_clear_cache`](https://humanpred.github.io/cdiscdata/reference/cdiscdata_clear_cache.md)).
 
 ## Usage
 

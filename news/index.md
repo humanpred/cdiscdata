@@ -1,6 +1,24 @@
 # Changelog
 
+## cdiscdata (development version)
+
+- [`get_ct()`](https://humanpred.github.io/cdiscdata/reference/get_ct.md)
+  and the other accessors are faster on repeated calls. Each package
+  table is now read once per R session and kept, so after the first call
+  `get_ct("sdtm")` no longer spends about half a second reading the 30
+  MB CT table. Also, a single
+  [`get_ct()`](https://humanpred.github.io/cdiscdata/reference/get_ct.md)
+  call reads the table once instead of twice.
+  `options(cdiscdata.cache = FALSE)` turns the cache off, and the new
+  [`cdiscdata_clear_cache()`](https://humanpred.github.io/cdiscdata/reference/cdiscdata_clear_cache.md)
+  frees the kept tables. Results are unchanged, and every returned data
+  frame is a copy that shares no memory with a kept table, so changing
+  it in place (for example with data.table’s `set*()` functions) cannot
+  affect later calls.
+
 ## cdiscdata 0.2.0
+
+CRAN release: 2026-10-24
 
 ### CRAN release preparation
 

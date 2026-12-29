@@ -205,6 +205,8 @@ MIT + file LICENSE
   : Build a variable specification for PP, SUPPPP, or ADPP
 - [`cdash_model`](https://humanpred.github.io/cdiscdata/reference/cdash_model.md)
   : CDASH model variable metadata
+- [`cdiscdata_clear_cache()`](https://humanpred.github.io/cdiscdata/reference/cdiscdata_clear_cache.md)
+  : Clear the session cache of cdiscdata tables
 - [`cdiscdata_versions()`](https://humanpred.github.io/cdiscdata/reference/cdiscdata_versions.md)
   : Summarise all bundled data versions
 - [`ct_adam`](https://humanpred.github.io/cdiscdata/reference/ct_adam.md)

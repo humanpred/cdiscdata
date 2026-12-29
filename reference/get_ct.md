@@ -25,6 +25,13 @@ get_ct(type = c("sdtm", "adam"), version = NULL)
 
 A data frame of CT terms valid at the requested version.
 
+## Details
+
+The CT table is read once per R session and kept, so repeated calls are
+fast; see
+[`cdiscdata_clear_cache`](https://humanpred.github.io/cdiscdata/reference/cdiscdata_clear_cache.md)
+to free it or to turn this off.
+
 ## Examples
 
 ``` r
