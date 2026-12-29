@@ -18,6 +18,11 @@ A data frame of CT terms valid at the requested version.
 \description{
 Convenience wrapper around \code{\link{get_dataset}} for CT data.
 }
+\details{
+The CT table is read once per R session and kept, so repeated calls are
+fast; see \code{\link{cdiscdata_clear_cache}} to free it or to turn this
+off.
+}
 \examples{
 ct <- get_ct("sdtm")
 head(ct)

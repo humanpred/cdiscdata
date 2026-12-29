@@ -9,3 +9,4 @@
 ^pkgdown$
 ^\.git$
 ^CRAN-SUBMISSION$
+^tests/testthat/_problems$

@@ -1,6 +1,6 @@
 Package: cdiscdata
 Title: Versioned CDISC Standards Reference Data
-Version: 0.2.0
+Version: 0.2.0.9000
 Authors@R: c(
     person("Bill", "Denney", email = "wdenney@humanpredictions.com",
            role = c("aut", "cre"),

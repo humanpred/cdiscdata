@@ -2,7 +2,7 @@
 # package data (ct_sdtm, ct_adam, datasets_catalogue) is wired into the
 # search path only when a package is *attached*. Loading just the namespace
 # (as `::` does) does not make an unqualified reference to that data resolve,
-# even from inside the package's own functions. See R/utils.R's .pkg_data()
+# even from inside the package's own functions. See R/cache.R's .load_pkg_data()
 # for the fix and rationale.
 
 # Whether the tests run from a package source tree (devtools::test() and

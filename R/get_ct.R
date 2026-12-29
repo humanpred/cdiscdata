@@ -2,6 +2,10 @@
 #'
 #' Convenience wrapper around \code{\link{get_dataset}} for CT data.
 #'
+#' The CT table is read once per R session and kept, so repeated calls are
+#' fast; see \code{\link{cdiscdata_clear_cache}} to free it or to turn this
+#' off.
+#'
 #' @param type One of \code{"sdtm"} or \code{"adam"}.
 #' @param version CT version date string e.g. \code{"2024-09-27"}.
 #'   \code{NULL} returns the latest available version.
